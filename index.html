@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>AI 练耳大师 Pro - 音名直选版</title>
+    <script src="https://cdn.jsdelivr.net/npm/soundfont-player@0.12.0/dist/soundfont-player.min.js"></script>
+    <style>
+        :root { --primary: #2c3e50; --error: #e74c3c; --success: #2ecc71; --accent: #3498db; --bg: #f8f9fa; }
+        body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); margin: 0; display: flex; flex-direction: column; align-items: center; }
+        
+        /* 顶部导航 */
+        .config-panel { background: white; width: 100%; padding: 15px; display: flex; justify-content: center; gap: 20px; border-bottom: 2px solid #eee; flex-wrap: wrap; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        .config-group { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; }
+        select { padding: 6px 10px; border-radius: 6px; border: 1px solid #ddd; background: white; cursor: pointer; font-weight: 500; }
+
+        .main-card { background: white; width: 95%; max-width: 1100px; margin: 20px; border-radius: 15px; padding: 25px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); text-align: center; }
+        
+        .tabs { display: flex; justify-content: center; gap: 10px; margin-bottom: 20px; }
+        .tab-btn { padding: 8px 20px; border: 1px solid #ddd; border-radius: 20px; background: white; cursor: pointer; font-weight: 600; transition: all 0.2s; }
+        .tab-btn.active { background: var(--primary); color: white; border-color: var(--primary); }
+
+        #display-main { font-size: 3rem; font-weight: 800; margin: 10px 0; color: var(--primary); height: 80px; display: flex; align-items: center; justify-content: center; }
+        #analysis-text { height: 24px; color: var(--error); font-weight: 600; margin-bottom: 15px; }
+
+        .piano-wrapper { width: 100%; background: #1a1a1a; padding: 15px 0; border-radius: 10px; margin: 20px 0; }
+        #keyboard-svg { width: 100%; height: auto; max-height: 150px; }
+        .white-key { fill: #fff; stroke: #888; stroke-width: 0.3; }
+        .black-key { fill: #000; stroke: #000; }
+        .key-pressed { fill: var(--accent) !important; }
+        .key-target { fill: var(--success) !important; }
+        .key-error { fill: var(--error) !important; }
+
+        .log-section { width: 95%; max-width: 1100px; background: white; border-radius: 10px; padding: 20px; box-shadow: 0 5px 15px rgba(0,0,0,0.05); margin-bottom: 40px; }
+        .log-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; border-bottom: 1px solid #eee; padding-bottom: 10px; }
+        #log-list { height: 150px; overflow-y: auto; font-family: 'Consolas', monospace; font-size: 0.85rem; text-align: left; }
+        .log-item { display: flex; gap: 15px; padding: 4px 0; border-bottom: 1px dotted #eee; }
+    </style>
+</head>
+<body>
+
+<div class="config-panel">
+    <div class="config-group">
+        <b>今日战绩：</b> 
+        <span id="stat-correct" style="color:var(--success)">0</span> / 
+        <span id="stat-wrong" style="color:var(--error)">0</span> 
+        (<b id="stat-percent">0%</b>)
+    </div>
+    
+    <div class="config-group">
+        <b>选择音区：</b>
+        <select id="range-preset">
+            <option value="48,60">C3 - C4 (低音区)</option>
+            <option value="60,72" selected>C4 - C5 (中央C/中音区)</option>
+            <option value="72,84">C5 - C6 (高音区)</option>
+            <option value="36,48">C2 - C3 (大字组)</option>
+            <option value="21,108">A0 - C8 (全键盘)</option>
+        </select>
+    </div>
+
+    <div class="config-group">
+        <b>按键类型：</b>
+        <select id="key-filter">
+            <option value="all">混合 (黑键+白键)</option>
+            <option value="white">仅白键 (自然音)</option>
+            <option value="black">仅黑键 (半音/五声)</option>
+        </select>
+    </div>
+</div>
+
+<div class="main-card">
+    <div class="tabs">
+        <button class="tab-btn active" onclick="changeMode('single', this)">单音练习</button>
+        <button class="tab-btn" onclick="changeMode('chord', this)">和弦挑战</button>
+        <button class="tab-btn" onclick="changeMode('melody', this)">旋律记忆</button>
+    </div>
+
+    <div id="analysis-text"></div>
+    <div id="display-main">等待加载音色...</div>
+
+    <div class="piano-wrapper">
+        <svg id="keyboard-svg" viewBox="0 0 1040 150" preserveAspectRatio="none"></svg>
+    </div>
+
+    <div style="display: flex; gap: 20px; justify-content: center;">
+        <button onclick="replay()" style="background:#eee; padding: 15px 40px; border-radius: 10px; border:none; cursor:pointer; font-weight:bold;">重听题目 (MIDI: A0)</button>
+        <button onclick="generateChallenge()" style="background:var(--primary); color:white; padding: 15px 40px; border-radius: 10px; border:none; cursor:pointer; font-weight:bold;">出下一题 (MIDI: A#0)</button>
+    </div>
+</div>
+
+<div class="log-section">
+    <div class="log-header">
+        <strong>流水账记录</strong>
+        <button onclick="clearHistory()" style="background:none; border:1px solid #ccc; border-radius:4px; padding:2px 8px; cursor:pointer;">重置</button>
+    </div>
+    <div id="log-list"></div>
+</div>
+
+<script>
+    let piano = null;
+    let audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    let mode = 'single', targetNotes = [], userNotes = new Set(), melodyIndex = 0;
+    let stats = { correct: 0, wrong: 0 };
+    
+    const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+    const BLACK_KEYS_MOD = [1, 3, 6, 8, 10];
+
+    // 初始化
+    function init() {
+        draw88Keys();
+        
+        const unlock = () => {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            document.removeEventListener('mousedown', unlock);
+        };
+        document.addEventListener('mousedown', unlock);
+
+        Soundfont.instrument(audioCtx, 'acoustic_grand_piano').then(inst => {
+            piano = inst;
+            document.getElementById('display-main').innerText = "加载完成，请点击出题";
+            addLog("系统已就绪。点击“出下一题”开始。");
+        });
+
+        navigator.requestMIDIAccess?.().then(midi => {
+            for (let input of midi.inputs.values()) {
+                input.onmidimessage = (e) => {
+                    const [st, n, v] = e.data;
+                    if (st === 144 && v > 0) {
+                        if (n === 21) return replay();
+                        if (n === 22) return generateChallenge();
+                        onKeyPress(n);
+                    } else if (st === 128 || (st === 144 && v === 0)) {
+                        onKeyRelease(n);
+                    }
+                };
+            }
+        });
+    }
+
+    function draw88Keys() {
+        const svg = document.getElementById('keyboard-svg');
+        let x = 0, whiteKeys = '', blackKeys = '';
+        for (let n = 21; n <= 108; n++) {
+            if (!BLACK_KEYS_MOD.includes(n % 12)) {
+                whiteKeys += `<rect id="key-${n}" class="white-key" x="${x}" y="0" width="20" height="150" />`;
+                x += 20;
+            }
+        }
+        x = 0;
+        for (let n = 21; n <= 108; n++) {
+            const mod = n % 12;
+            if (!BLACK_KEYS_MOD.includes(mod)) x += 20;
+            else blackKeys += `<rect id="key-${n}" class="black-key" x="${x - 7}" y=\"0\" width=\"14\" height=\"95\" />`;
+        }
+        svg.innerHTML = whiteKeys + blackKeys;
+    }
+
+    function onKeyPress(n) {
+        userNotes.add(n);
+        document.getElementById(`key-${n}`)?.classList.add('key-pressed');
+        // 已移除 piano.play 逻辑，不再播放用户弹出的声音
+        checkAnswer(n);
+    }
+
+    function onKeyRelease(n) {
+        userNotes.delete(n);
+        document.getElementById(`key-${n}`)?.classList.remove('key-pressed');
+    }
+
+    function generateChallenge() {
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        
+        targetNotes = []; melodyIndex = 0;
+        const [min, max] = document.getElementById('range-preset').value.split(',').map(Number);
+        const filter = document.getElementById('key-filter').value;
+
+        let pool = [];
+        for (let i = min; i <= max; i++) {
+            const isBlack = BLACK_KEYS_MOD.includes(i % 12);
+            if (filter === 'white' && !isBlack) pool.push(i);
+            else if (filter === 'black' && isBlack) pool.push(i);
+            else if (filter === 'all') pool.push(i);
+        }
+
+        const pick = () => pool[Math.floor(Math.random() * pool.length)];
+
+        if (mode === 'single') {
+            targetNotes = [pick()];
+        } else if (mode === 'chord') {
+            const root = pick();
+            targetNotes = Math.random() > 0.5 ? [root, root+4, root+7] : [root, root+3, root+7];
+        } else if (mode === 'melody') {
+            for(let i=0; i<4; i++) targetNotes.push(pick());
+        }
+
+        document.getElementById('display-main').innerText = "???";
+        document.getElementById('display-main').style.color = "var(--primary)";
+        document.getElementById('analysis-text').innerText = "";
+        document.querySelectorAll('rect').forEach(r => r.classList.remove('key-target', 'key-error'));
+        replay();
+    }
+
+    function replay() {
+        if (!piano || !targetNotes.length) return;
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        
+        const now = audioCtx.currentTime;
+        // 优化钢琴音质：移除硬性 duration 限制，并增加 gain (增益) 使音色更厚实长久
+        if (mode === 'chord') {
+            targetNotes.forEach(n => piano.play(n, now, { gain: 2.5 }));
+        } else {
+            targetNotes.forEach((n, i) => piano.play(n, now + (i * 0.8), { gain: 2.5 }));
+        }
+    }
+
+    function checkAnswer(playedNote) {
+        if (!targetNotes.length) return;
+        
+        if (mode === 'single') {
+            if (playedNote === targetNotes[0]) handleSuccess();
+            else handleWrong(playedNote, targetNotes[0]);
+        } else if (mode === 'chord') {
+            if (targetNotes.every(tn => userNotes.has(tn))) handleSuccess();
+        } else if (mode === 'melody') {
+            if (playedNote === targetNotes[melodyIndex]) {
+                melodyIndex++;
+                if (melodyIndex === targetNotes.length) handleSuccess();
+            } else {
+                melodyIndex = 0;
+                addLog("❌ 顺序不对，已重置记忆轨迹", "var(--error)");
+            }
+        }
+    }
+
+    function handleSuccess() {
+        const names = targetNotes.map(getNoteName).join(' ');
+        document.getElementById('display-main').innerText = names;
+        document.getElementById('display-main').style.color = "var(--success)";
+        targetNotes.forEach(n => document.getElementById(`key-${n}`)?.classList.add('key-target'));
+        stats.correct++;
+        updateUI();
+        addLog(`✅ 正确: ${names}`, "var(--success)");
+        targetNotes = [];
+    }
+
+    function handleWrong(played, target) {
+        const diff = played - target;
+        const msg = diff > 0 ? `偏高 ${Math.abs(diff)} 半音` : `偏低 ${Math.abs(diff)} 半音`;
+        document.getElementById('analysis-text').innerText = `❌ ${msg}`;
+        document.getElementById(`key-${played}`)?.classList.add('key-error');
+        stats.wrong++;
+        updateUI();
+        addLog(`❌ 错误: 应为 ${getNoteName(target)} (弹了 ${getNoteName(played)})`, "var(--error)");
+    }
+
+    function changeMode(m, btn) {
+        mode = m;
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        addLog(`已切换到：${btn.innerText}`);
+    }
+
+    function getNoteName(n) {
+        return NOTE_NAMES[n % 12] + (Math.floor(n/12) - 1);
+    }
+
+    function updateUI() {
+        const total = stats.correct + stats.wrong;
+        document.getElementById('stat-correct').innerText = stats.correct;
+        document.getElementById('stat-wrong').innerText = stats.wrong;
+        document.getElementById('stat-percent').innerText = total ? Math.round(stats.correct/total*100)+"%" : "0%";
+    }
+
+    function addLog(msg, color="#333") {
+        const list = document.getElementById('log-list');
+        const item = `<div class="log-item" style="color:${color}"><span style="color:#aaa">[${new Date().toLocaleTimeString()}]</span> ${msg}</div>`;
+        list.innerHTML = item + list.innerHTML;
+    }
+
+    function clearHistory() {
+        document.getElementById('log-list').innerHTML = "";
+        stats = { correct: 0, wrong: 0 };
+        updateUI();
+    }
+
+    init();
+</script>
+</body>
+</html>
